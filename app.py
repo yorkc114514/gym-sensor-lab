@@ -11,3 +11,5 @@ if args.generate or not path.exists():
     generated = data.generate_demo()
     path.write_bytes(data.csv_bytes(generated))
     print(f'已產生 {len(generated):,} 筆模擬資料：{path}')
+dataset = data.read_csv(path)
+print(f'已讀取 {len(dataset.rows):,} 筆資料；檢查結果：{dataset.quality}')

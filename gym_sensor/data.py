@@ -109,3 +109,57 @@ def csv_bytes(rows) -> bytes:
                          row.illuminance_lux if row.illuminance_lux is not None else "",
                          "true" if row.is_simulated is True else "false" if row.is_simulated is False else ""])
     return output.getvalue().encode("utf-8-sig")
+
+def read_csv(source: bytes | Path) -> Dataset:
+    raw = source.read_bytes() if isinstance(source, Path) else source
+    if len(raw) > 15 * 1024 * 1024:
+        raise ValueError("CSV 最大 15 MB")
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError("請另存為 UTF-8 CSV 後再匯入") from None
+    reader = csv.DictReader(io.StringIO(text, newline=""))
+    required = {"sampled_at", "device_id", *METRICS}
+    if not reader.fieldnames or not required.issubset(reader.fieldnames):
+        raise ValueError("CSV 缺少必要欄位：" + ", ".join(sorted(required - set(reader.fieldnames or []))))
+    quality = {"input_rows": 0, "rejected_rows": 0, "duplicate_rows": 0, "invalid_cells": 0,
+               "notes": []}
+    unique = {}
+    for line, record in enumerate(reader, start=2):
+        quality["input_rows"] += 1
+        if line > 250001:
+            raise ValueError("CSV 最多 250,000 筆")
+        try:
+            t = parse_time(record.get("sampled_at") or "")
+            device = (record.get("device_id") or "").strip()
+            if not device or len(device) > 80:
+                raise ValueError("裝置代碼空白或超過 80 字")
+        except ValueError:
+            quality["rejected_rows"] += 1
+            if len(quality["notes"]) < 5:
+                quality["notes"].append(f"第 {line} 列的時間或裝置代碼無效，已排除")
+            continue
+        vals = []
+        for name in METRICS:
+            cell = (record.get(name) or "").strip()
+            value = None
+            if cell:
+                try:
+                    number = float(cell)
+                    lo, hi = LIMITS[name]
+                    if not math.isfinite(number) or not lo <= number <= hi:
+                        raise ValueError
+                    value = number
+                except ValueError:
+                    quality["invalid_cells"] += 1
+            vals.append(value)
+        flag = (record.get("is_simulated") or "").strip().lower()
+        simulated = True if flag == "true" else False if flag == "false" else None
+        key = (device, t)
+        if key in unique:
+            quality["duplicate_rows"] += 1
+        unique[key] = Sample(t, device, (record.get("display_name") or device)[:100], *vals, simulated)
+    if not unique:
+        raise ValueError("CSV 沒有可用的時間與裝置紀錄")
+    rows = tuple(sorted(unique.values(), key=lambda r: (r.sampled_at, r.device_id)))
+    return Dataset(rows, quality)

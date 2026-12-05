@@ -163,3 +163,36 @@ def read_csv(source: bytes | Path) -> Dataset:
         raise ValueError("CSV 沒有可用的時間與裝置紀錄")
     rows = tuple(sorted(unique.values(), key=lambda r: (r.sampled_at, r.device_id)))
     return Dataset(rows, quality)
+
+def clock_minutes(value: str) -> int:
+    try:
+        h, m = [int(x) for x in value.split(":")]
+        if not (0 <= h <= 23 and 0 <= m < 60):
+            raise ValueError
+        return 60 * h + m
+    except (ValueError, AttributeError):
+        raise ValueError("每日時段須為 HH:MM，例如 18:00") from None
+
+def in_daily_window(t: datetime, daily_start: str = "", daily_end: str = "") -> bool:
+    if not daily_start and not daily_end:
+        return True
+    if not daily_start or not daily_end:
+        raise ValueError("每日起訖時間請一起設定")
+    start, end = clock_minutes(daily_start), clock_minutes(daily_end)
+    minute = t.hour * 60 + t.minute
+    if start == end:
+        return True
+    if start < end:
+        return start <= minute < end
+    return minute >= start or minute < end
+
+def select_rows(rows, start: str, end: str, device: str = "all",
+                daily_start: str = "", daily_end: str = "") -> tuple[Sample, ...]:
+    first, last = parse_time(start), parse_time(end)
+    if not 0 < (last - first).total_seconds() <= 366 * 86400:
+        raise ValueError("結束時間須晚於開始時間，查詢最多 366 天")
+    # 即使查詢沒有資料，也先驗證時段。
+    in_daily_window(first, daily_start, daily_end)
+    return tuple(r for r in rows if first <= r.sampled_at < last
+                 and (device == "all" or r.device_id == device)
+                 and in_daily_window(r.sampled_at, daily_start, daily_end))

@@ -196,3 +196,88 @@ def select_rows(rows, start: str, end: str, device: str = "all",
     return tuple(r for r in rows if first <= r.sampled_at < last
                  and (device == "all" or r.device_id == device)
                  and in_daily_window(r.sampled_at, daily_start, daily_end))
+
+def partition_zip(rows, by: str = "day") -> bytes:
+    if by not in {"day", "hour", "device"}:
+        raise ValueError("切分方式須為 day、hour 或 device")
+    groups = defaultdict(list)
+    for row in rows:
+        if by == "device":
+            # 加入穩定雜湊避免不同代碼經過清理後發生檔名碰撞。
+            import hashlib
+            safe = re.sub(r"[^a-zA-Z0-9_-]", "_", row.device_id)[:40]
+            key = safe + "_" + hashlib.sha256(row.device_id.encode()).hexdigest()[:8]
+        else:
+            key = row.sampled_at.strftime("%Y-%m-%d" if by == "day" else "%Y-%m-%d_%H")
+        groups[key].append(row)
+    result = io.BytesIO()
+    with zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, items in sorted(groups.items()):
+            archive.writestr(f"{name}.csv", csv_bytes(items))
+        archive.writestr("README.txt", "時間均為 Asia/Taipei UTC+8。切片採起點包含、終點不包含。\n"
+                         "is_simulated=true 代表模擬數據；空白數值保留為缺漏。\n")
+    return result.getvalue()
+
+def metric_stats(rows, name: str) -> dict:
+    vals = [getattr(r, name) for r in rows if getattr(r, name) is not None]
+    return {"mean": round(statistics.fmean(vals), 3) if vals else None,
+            "min": min(vals) if vals else None, "max": max(vals) if vals else None,
+            "valid": len(vals), "missing": len(rows) - len(vals)}
+
+def summarize(rows, start: str, end: str, devices: list[str], *, threshold: float = 80,
+              daily_start: str = "", daily_end: str = "", cadence: int = 1) -> dict:
+    """覆蓋率使用裝置×預期取樣格；不把斷線時間推定為熄燈。"""
+    first, last = parse_time(start), parse_time(end)
+    if not math.isfinite(threshold) or threshold < 0 or threshold > 200000:
+        raise ValueError("亮度門檻須為 0 至 200000 lx")
+    if cadence != 1:
+        raise ValueError("本版覆蓋率以每 1 分鐘取樣計算")
+    groups = defaultdict(list)
+    daily = defaultdict(list)
+    hourly = defaultdict(list)
+    # 15 分鐘或每小時聚合，網頁不載入數萬個點。
+    bin_minutes = 15 if (last - first).total_seconds() <= 2 * 86400 else 60
+    for row in rows:
+        bucket = row.sampled_at.replace(minute=(row.sampled_at.minute // bin_minutes) * bin_minutes,
+                                        second=0, microsecond=0)
+        groups[bucket].append(row)
+        daily[row.sampled_at.date().isoformat()].append(row)
+        hourly[row.sampled_at.hour].append(row)
+    def point(label, items):
+        return {"time": label, "count": len(items),
+                **{name: metric_stats(items, name)["mean"] for name in METRICS}}
+    series = [point(t.isoformat(), items) for t, items in sorted(groups.items())]
+    daily_stats = [point(day, items) for day, items in sorted(daily.items())]
+    hourly_stats = [point(f"{h:02d}:00", items) for h, items in sorted(hourly.items())]
+    # 使用時間格而非筆數，避免一分鐘內多次上傳導致覆蓋率超過 100%。
+    observed = {(r.device_id, r.sampled_at.replace(second=0, microsecond=0)) for r in rows}
+    expected_times = []
+    cursor = first.replace(second=0, microsecond=0)
+    if cursor < first:
+        cursor += timedelta(minutes=1)
+    while cursor < last:
+        if in_daily_window(cursor, daily_start, daily_end):
+            expected_times.append(cursor)
+        cursor += timedelta(minutes=1)
+    expected = len(expected_times) * len(devices)
+    found = sum((dev, t) in observed for dev in devices for t in expected_times)
+    lux_rows = [r for r in rows if r.illuminance_lux is not None]
+    lit = sum(r.illuminance_lux >= threshold for r in lux_rows)
+    flags = {r.is_simulated for r in rows}
+    source = "全部為模擬數據" if flags == {True} else "混合或外部資料，真實性未驗證" if flags else "無資料"
+    result = {"start": first.isoformat(), "end_exclusive": last.isoformat(), "timezone": "Asia/Taipei UTC+8",
+              "daily_start": daily_start, "daily_end": daily_end, "devices": devices,
+              "sample_count": len(rows), "source": source, "simulated": flags == {True},
+              "expected_slots": expected, "observed_slots": found,
+              "missing_slots": expected - found,
+              "coverage_pct": round(found / expected * 100, 2) if expected else None,
+              "cadence_minutes": 1, "light_threshold_lux": threshold,
+              "bright_samples": lit, "valid_light_samples": len(lux_rows),
+              "bright_pct": round(lit / len(lux_rows) * 100, 2) if lux_rows else None,
+              "metrics": {name: metric_stats(rows, name) for name in METRICS},
+              "series": series, "daily": daily_stats, "hour_of_day": hourly_stats,
+              "limitations": ["溫度、濕度與亮度無法確認人數、運動種類或實際使用率。",
+                              "亮度達門檻只代表明亮，日照、清潔及忘記關燈也可能造成。",
+                              "覆蓋率假設每台裝置每分鐘一筆；外部 CSV 頻率不同時不適用。",
+                              "觀測時間格的缺失不填補；平均值僅採有效數值。"]}
+    return result

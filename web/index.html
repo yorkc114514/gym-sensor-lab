@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gym Sensor Lab 感測資料分析</title>
+  <link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="回到首頁"><span class="brand-mark">G<span>•</span></span><span>GYM SENSOR <b>LAB</b></span></a>
+    <span class="top-label">運動科學實驗室 <i></i> 環境資料工作台</span>
+    <span class="badge" id="sourceBadge">載入資料中</span>
+  </header>
+  <div class="workspace">
+    <aside class="sidebar">
+      <div class="section-kicker">01 / SELECT</div><h2>查詢範圍</h2>
+      <p class="muted small">先選時間，再整理這段期間的環境紀錄。</p>
+      <form id="queryForm">
+        <label for="start">開始時間</label><input type="datetime-local" id="start" required>
+        <label for="end">結束時間 <span class="muted">不包含此刻</span></label><input type="datetime-local" id="end" required>
+        <p class="field-note">台灣時間 UTC+8。例：要查 12/2 全天，結束請選 12/3 00:00。</p>
+        <div class="quick-buttons"><button type="button" data-range="day">資料首日</button><button type="button" data-range="week">首週</button><button type="button" data-range="all">全部</button></div>
+        <label for="device">裝置</label><select id="device"><option value="all">全部裝置</option></select>
+        <details class="daily-window"><summary>只查每天的固定時段</summary><div class="two-fields"><div><label for="dailyStart">每天開始</label><input type="time" id="dailyStart"></div><div><label for="dailyEnd">每天結束</label><input type="time" id="dailyEnd"></div></div><p class="field-note">留白表示全天；22:00～02:00 可查跨午夜時段。</p></details>
+        <label for="threshold">明亮判定門檻 <span class="muted">lx</span></label><input type="number" id="threshold" min="0" max="200000" value="80" step="1" required>
+        <button class="primary full" id="queryButton" type="submit">套用查詢 <span>↗</span></button>
+      </form>
+      <div class="aside-divider"></div>
+      <div class="section-kicker">DATA SOURCE</div><h3>資料來源</h3>
+      <p id="sourceName" class="small muted"></p>
+      <label class="upload-button" for="csvFile">匯入 CSV <span>＋</span></label><input type="file" id="csvFile" accept=".csv,text/csv" hidden>
+      <button class="text-button" id="resetDemo" type="button">回到模擬資料</button>
+      <p class="field-note">本次示範使用模擬紀錄。溫度、濕度與亮度欄位對應 ESP32 環境感測資料。</p>
+    </aside>
+    <main>
+      <section class="hero">
+        <div><div class="section-kicker">ENVIRONMENT / OVERVIEW</div><h1>環境紀錄，有跡可循。</h1><p class="muted">切分感測數據，找出變化，再整理可能的使用情況。</p></div>
+        <div class="hero-period"><span class="status-dot"></span><span id="periodLabel">準備資料中</span></div>
+      </section>
+      <div id="notice" role="status" aria-live="polite" hidden></div>
+      <div class="data-note" id="dataNote">模擬數據示範 · 環境變化可提供線索，實際使用情況仍需簽到紀錄核對。</div>
+      <section class="metric-grid" aria-label="摘要數據">
+        <article class="metric"><div class="metric-head">平均溫度 <span class="metric-symbol coral">°C</span></div><div class="metric-value" id="temperatureValue">—</div><p id="temperatureRange">查詢後顯示</p></article>
+        <article class="metric"><div class="metric-head">平均相對濕度 <span class="metric-symbol blue">%</span></div><div class="metric-value" id="humidityValue">—</div><p id="humidityRange">查詢後顯示</p></article>
+        <article class="metric"><div class="metric-head">平均亮度 <span class="metric-symbol yellow">☀</span></div><div class="metric-value" id="lightValue">—</div><p id="lightRange">查詢後顯示</p></article>
+        <article class="metric"><div class="metric-head">資料覆蓋率 <span class="metric-symbol mint">↗</span></div><div class="metric-value" id="coverageValue">—</div><p id="coverageDetail">預期每分鐘一筆</p></article>
+      </section>
+      <section class="panel chart-panel">
+        <div class="panel-heading"><div><div class="section-kicker">02 / EXPLORE</div><h2>環境變化</h2></div><div class="tabs" role="group" aria-label="圖表指標"><button class="active" data-metric="temperature_c">溫度</button><button data-metric="humidity_pct">濕度</button><button data-metric="illuminance_lux">亮度</button></div></div>
+        <div class="chart-meta"><span><i class="legend-dot"></i> <span id="chartLegend">溫度</span></span><span id="chartHint">時間聚合平均</span></div>
+        <div id="chart" class="chart" role="img" aria-label="感測數據時間圖"></div>
+        <div class="chart-footer"><span id="sampleLabel">—</span><span id="missingLabel">—</span></div>
+      </section>
+      <div class="two-panels">
+        <section class="panel export-panel"><div class="section-kicker">03 / SLICE</div><h2>把這段資料帶走</h2><p class="muted small">下載全部篩選結果，或依日期、小時、裝置切成多個 CSV。</p><div class="export-row"><select id="splitBy" aria-label="切分方式"><option value="day">按日期切分</option><option value="hour">按小時切分</option><option value="device">按裝置切分</option></select><button class="secondary" id="downloadZip">下載 ZIP ↗</button></div><button class="text-button" id="downloadCsv">下載單一 CSV →</button><p class="field-note" id="exportInfo">匯出會保留模擬標記與缺漏值。</p></section>
+        <section class="panel light-panel"><div class="section-kicker">LIGHT / OBSERVATION</div><h2>明亮樣本比例</h2><div class="light-stat"><strong id="brightValue">—</strong><span>有效亮度樣本中</span></div><div class="progress"><div id="brightBar"></div></div><p class="muted small" id="brightDescription">以指定門檻判定環境是否明亮。</p><p class="field-note">日照、清潔、忘記關燈都可能讓讀值升高。此比例無法代表場地使用率。</p></section>
+      </div>
+      <section class="panel report-panel"><div class="panel-heading"><div><div class="section-kicker">04 / UNDERSTAND</div><h2>可能的使用情況報告</h2></div><span class="tag">依查詢時段產生</span></div><p class="muted small">整理環境變化、可能原因與後續建議。報告保留程式計算的數值，方便核對。</p><div class="report-controls"><select id="reportMode" aria-label="報告模式"><option value="offline">離線規則報告</option><option value="ai">DeepSeek AI 報告</option></select><button class="primary" id="generateReport">生成使用報告 ↗</button><span id="apiStatus" class="field-note"></span></div><div id="reportStatus" class="field-note" aria-live="polite"></div><pre class="report-output" id="reportOutput">套用查詢後，即可產生這段期間的報告。</pre><div id="reportDownloads" class="report-downloads" hidden><a id="downloadMd">下載 Markdown</a><span id="tokenUsage" class="field-note"></span></div></section>
+      <section class="panel table-panel"><div class="panel-heading"><div><div class="section-kicker">SOURCE / PREVIEW</div><h2>資料預覽</h2></div><span class="field-note">最多顯示前 100 筆</span></div><div class="table-scroll"><table><thead><tr><th>取樣時間 UTC+8</th><th>裝置</th><th>溫度 °C</th><th>濕度 %RH</th><th>亮度 lx</th></tr></thead><tbody id="dataRows"></tbody></table></div></section>
+      <footer>Gym Sensor Lab <span>環境感測資料分析</span></footer>
+    </main>
+  </div>
+</body></html>

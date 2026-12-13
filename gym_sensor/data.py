@@ -1,36 +1,25 @@
+"""CSV 模擬、驗證、時間切片、分檔與統計。僅用 Python 標準函式庫。"""
 from __future__ import annotations
 
 import csv
-
 import io
-
 import math
-
 import random
-
 import re
-
 import statistics
-
 import zipfile
-
 from collections import defaultdict
-
 from dataclasses import dataclass
-
 from datetime import datetime, timedelta, timezone
-
 from pathlib import Path
 
 TAIPEI = timezone(timedelta(hours=8), "Asia/Taipei")
-
 FIELDS = ("sampled_at", "device_id", "display_name", "temperature_c",
           "humidity_pct", "illuminance_lux", "is_simulated")
-
 METRICS = ("temperature_c", "humidity_pct", "illuminance_lux")
-
 LIMITS = {"temperature_c": (-40, 80), "humidity_pct": (0, 100),
           "illuminance_lux": (0, 200000)}
+
 
 def parse_time(value: str) -> datetime:
     """沒有時區的輸入視為台灣時間；有時區則換算為 UTC+8。"""
@@ -42,6 +31,7 @@ def parse_time(value: str) -> datetime:
         result = result.replace(tzinfo=TAIPEI)
     return result.astimezone(TAIPEI)
 
+
 @dataclass(frozen=True)
 class Sample:
     sampled_at: datetime
@@ -52,10 +42,12 @@ class Sample:
     illuminance_lux: float | None
     is_simulated: bool | None
 
+
 @dataclass(frozen=True)
 class Dataset:
     rows: tuple[Sample, ...]
     quality: dict
+
 
 def generate_demo(start: str = "2026-12-02", end: str = "2026-12-21",
                   seed: int = 42, devices: int = 1) -> tuple[Sample, ...]:
@@ -94,9 +86,11 @@ def generate_demo(start: str = "2026-12-02", end: str = "2026-12-21",
         t += timedelta(minutes=1)
     return tuple(rows)
 
+
 def _csv_text(value) -> str:
     text = str(value)
     return "'" + text if text.lstrip().startswith(("=", "+", "-", "@")) else text
+
 
 def csv_bytes(rows) -> bytes:
     output = io.StringIO(newline="")
@@ -109,6 +103,7 @@ def csv_bytes(rows) -> bytes:
                          row.illuminance_lux if row.illuminance_lux is not None else "",
                          "true" if row.is_simulated is True else "false" if row.is_simulated is False else ""])
     return output.getvalue().encode("utf-8-sig")
+
 
 def read_csv(source: bytes | Path) -> Dataset:
     raw = source.read_bytes() if isinstance(source, Path) else source
@@ -164,6 +159,7 @@ def read_csv(source: bytes | Path) -> Dataset:
     rows = tuple(sorted(unique.values(), key=lambda r: (r.sampled_at, r.device_id)))
     return Dataset(rows, quality)
 
+
 def clock_minutes(value: str) -> int:
     try:
         h, m = [int(x) for x in value.split(":")]
@@ -172,6 +168,7 @@ def clock_minutes(value: str) -> int:
         return 60 * h + m
     except (ValueError, AttributeError):
         raise ValueError("每日時段須為 HH:MM，例如 18:00") from None
+
 
 def in_daily_window(t: datetime, daily_start: str = "", daily_end: str = "") -> bool:
     if not daily_start and not daily_end:
@@ -186,6 +183,7 @@ def in_daily_window(t: datetime, daily_start: str = "", daily_end: str = "") -> 
         return start <= minute < end
     return minute >= start or minute < end
 
+
 def select_rows(rows, start: str, end: str, device: str = "all",
                 daily_start: str = "", daily_end: str = "") -> tuple[Sample, ...]:
     first, last = parse_time(start), parse_time(end)
@@ -196,6 +194,7 @@ def select_rows(rows, start: str, end: str, device: str = "all",
     return tuple(r for r in rows if first <= r.sampled_at < last
                  and (device == "all" or r.device_id == device)
                  and in_daily_window(r.sampled_at, daily_start, daily_end))
+
 
 def partition_zip(rows, by: str = "day") -> bytes:
     if by not in {"day", "hour", "device"}:
@@ -218,11 +217,13 @@ def partition_zip(rows, by: str = "day") -> bytes:
                          "is_simulated=true 代表模擬數據；空白數值保留為缺漏。\n")
     return result.getvalue()
 
+
 def metric_stats(rows, name: str) -> dict:
     vals = [getattr(r, name) for r in rows if getattr(r, name) is not None]
     return {"mean": round(statistics.fmean(vals), 3) if vals else None,
             "min": min(vals) if vals else None, "max": max(vals) if vals else None,
             "valid": len(vals), "missing": len(rows) - len(vals)}
+
 
 def summarize(rows, start: str, end: str, devices: list[str], *, threshold: float = 80,
               daily_start: str = "", daily_end: str = "", cadence: int = 1) -> dict:
@@ -281,3 +282,9 @@ def summarize(rows, start: str, end: str, devices: list[str], *, threshold: floa
                               "覆蓋率假設每台裝置每分鐘一筆；外部 CSV 頻率不同時不適用。",
                               "觀測時間格的缺失不填補；平均值僅採有效數值。"]}
     return result
+
+
+def ensure_demo(path: Path) -> None:
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(csv_bytes(generate_demo()))

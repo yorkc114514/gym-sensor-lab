@@ -1,0 +1,18 @@
+services:
+  gym-sensor:
+    build: .
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    env_file:
+      - .env
+    environment:
+      APP_DATA_DIR: /app/data
+      APP_REPORT_DIR: /app/reports
+    volumes:
+      - sensor_data:/app/data
+      - sensor_reports:/app/reports
+    restart: unless-stopped
+
+volumes:
+  sensor_data:
+  sensor_reports:

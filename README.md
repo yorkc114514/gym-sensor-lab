@@ -43,6 +43,16 @@ py -3 app.py slice --start 2026-12-02T07:00 --end 2026-12-02T08:00 --output slic
 
 報告根據指定時段的統計摘要整理可能原因。溫濕度與亮度無法確認實際人數或場地使用率。
 
+## Docker
+
+先建立 `.env`，再執行：
+
+```cmd
+docker compose up --build -d
+```
+
+`sensor_data` 與 `sensor_reports` volume 保存資料與報告。`docker compose down` 保留 volume；加上 `-v` 會移除資料。
+
 ## 測試
 
 ```cmd

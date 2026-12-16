@@ -77,7 +77,7 @@ class ReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             report = build_report(self.summary)
             save_report(report, Path(folder))
-            self.assertEqual((Path(folder) / (report["id"] + ".md")).read_text(), report["markdown"])
+            self.assertEqual((Path(folder) / (report["id"] + ".md")).read_text(encoding="utf-8"), report["markdown"])
             self.assertTrue((Path(folder) / (report["id"] + ".html")).exists())
 
 

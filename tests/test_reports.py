@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gym_sensor.data import generate_demo, summarize
-from gym_sensor.reports import AIError, build_report, request_deepseek, save_report
+from gym_sensor.reports import AIError, build_report, render_html, request_deepseek, save_report
 
 
 class ReportTests(unittest.TestCase):
@@ -71,6 +71,14 @@ class ReportTests(unittest.TestCase):
             build_report(summary, True, api_key="key")
         request.assert_not_called()
 
+    def test_html_is_escaped_and_report_persists(self):
+        self.assertIn("&lt;script&gt;", render_html("# <script>alert(1)</script>"))
+        self.assertNotIn("<script>", render_html("# <script>alert(1)</script>"))
+        with tempfile.TemporaryDirectory() as folder:
+            report = build_report(self.summary)
+            save_report(report, Path(folder))
+            self.assertEqual((Path(folder) / (report["id"] + ".md")).read_text(), report["markdown"])
+            self.assertTrue((Path(folder) / (report["id"] + ".html")).exists())
 
 
 if __name__ == "__main__":
